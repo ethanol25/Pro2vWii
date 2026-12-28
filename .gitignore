@@ -1,0 +1,7 @@
+build/
+original/
+config.mk
+*.elf
+*.img
+*.wps
+*.key
