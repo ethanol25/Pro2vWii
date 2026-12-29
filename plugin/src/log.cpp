@@ -1,4 +1,5 @@
 #include "log.h"
+#include "nand.h"
 
 #include <coreinit/debug.h>
 #include <mocha/mocha.h>
@@ -44,7 +45,7 @@ void CopyVwiiLog()
 
     if (Mocha_InitLibrary() != MOCHA_RESULT_SUCCESS)
         return;
-    const auto mounted = Mocha_MountFS("p2cmpt", nullptr, "/vol/storage_slccmpt01");
+    const auto mounted = MountWiiNand();
     if (mounted == MOCHA_RESULT_SUCCESS) {
         FILE *in = std::fopen("p2cmpt:/shared2/pro2vwii.log", "rb");
         if (!in)

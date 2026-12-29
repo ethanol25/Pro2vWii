@@ -1,6 +1,7 @@
 #include "pads.h"
 #include "button_conf.h"
 #include "log.h"
+#include "nand.h"
 
 #include <mocha/mocha.h>
 
@@ -263,8 +264,8 @@ void StagePads()
         closedir(dir);
     AddFromConsole(others, addLayout);
 
-    if (Mocha_MountFS("p2cmpt", nullptr, "/vol/storage_slccmpt01") != MOCHA_RESULT_SUCCESS) {
-        Log("slccmpt mount failed\n");
+    if (const auto mounted = MountWiiNand(); mounted != MOCHA_RESULT_SUCCESS) {
+        Log("vwii nand mount failed %d\n", static_cast<int>(mounted));
         return;
     }
     const auto stage = [](const char *what, const char *path, const uint8_t *data, size_t size, size_t entry) {
