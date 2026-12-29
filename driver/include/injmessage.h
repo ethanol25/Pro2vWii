@@ -47,5 +47,6 @@ int inject_l2cap_config_rsp(u16 hci_con_handle, u16 remote_cid, u8 ident, const 
 int inject_event_message(void *msg);
 int inject_acl_message(void *msg);
 bool acl_has_room(void);
+bool events_delivered(void);
 
 #endif

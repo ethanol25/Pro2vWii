@@ -14,6 +14,7 @@
 typedef enum {
     VIRTUAL_DISCONNECTED,
     VIRTUAL_WAIT_ACCEPT,
+    VIRTUAL_ACCEPTED,
     VIRTUAL_CONNECTING_CONTROL,
     VIRTUAL_CONNECTING_INTERRUPT,
     VIRTUAL_ACTIVE
@@ -87,7 +88,7 @@ static Remote *ByAddress(const bdaddr_t *address)
 static Remote *ByHandle(uint16_t handle)
 {
     for (int i = 0; i < VWII_VIRTUAL_MAX; ++i) {
-        if (s_remotes[i].state >= VIRTUAL_CONNECTING_CONTROL && s_remotes[i].handle == handle)
+        if (s_remotes[i].state >= VIRTUAL_ACCEPTED && s_remotes[i].handle == handle)
             return &s_remotes[i];
     }
     return NULL;
@@ -189,7 +190,7 @@ static bool SomeoneConnecting(void)
 
 static void Disconnect(Remote *remote)
 {
-    if (remote->state >= VIRTUAL_CONNECTING_CONTROL) {
+    if (remote->state >= VIRTUAL_ACCEPTED) {
         inject_hci_event_discon_compl(remote->handle, 0, 0x13);
         wupc_bridge_handle_disconnection(remote->handle);
     }
@@ -327,6 +328,9 @@ static void Tick(Remote *remote)
             Log(remote, "wii asked\n");
             remote->state = VIRTUAL_WAIT_ACCEPT;
         }
+    } else if (remote->state == VIRTUAL_ACCEPTED && events_delivered()) {
+        // the wii knows the handle now
+        ConnectChannel(remote, &remote->control, L2CAP_PSM_HID_CNTL);
     } else if (remote->state == VIRTUAL_CONNECTING_CONTROL &&
                remote->control.connection_accepted && remote->control.config_accepted &&
                remote->control.peer_configured) {
@@ -374,7 +378,7 @@ static void StartVirtualConnection(Remote *remote, uint8_t role)
     if (role == HCI_ROLE_MASTER)
         inject_hci_event_role_change(&remote->address, HCI_ROLE_MASTER);
     inject_hci_event_con_compl(&remote->address, remote->handle, 0);
-    ConnectChannel(remote, &remote->control, L2CAP_PSM_HID_CNTL);
+    remote->state = VIRTUAL_ACCEPTED;
 }
 
 static void HandleSignal(Remote *remote, uint8_t code, uint8_t ident,

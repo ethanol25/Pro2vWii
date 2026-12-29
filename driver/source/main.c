@@ -200,6 +200,12 @@ int inject_event_message(void *msg)
     return inject(&s_events, msg);
 }
 
+// the wii took them all
+bool events_delivered(void)
+{
+    return s_events.waiting == 0;
+}
+
 // rest is for setup answers
 bool acl_has_room(void)
 {
