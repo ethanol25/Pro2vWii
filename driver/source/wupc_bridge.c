@@ -20,6 +20,7 @@
 #define XBOX_NAME                   "Xbox Wireless Controller"
 #define DEVICE_WUPC                 1u
 #define DEVICE_XBOX_CLASSIC         2u
+#define CENTER_REPORTS              50
 
 typedef struct {
     bool valid;
@@ -61,6 +62,8 @@ typedef struct {
     struct wiimote_extension_registers_t extension_regs;
     struct wiimote_encryption_key_t extension_key;
     bool extension_key_dirty;
+    // reports left with centered sticks
+    u8 center_reports;
 } wupc_bridge_state_t;
 
 static wupc_bridge_state_t s_states[WUPC_BRIDGE_MAX_CONNECTIONS];
@@ -198,6 +201,7 @@ static void reset_extension(wupc_bridge_state_t *state)
     memset(&state->extension_regs, 0, sizeof(state->extension_regs));
     memset(&state->extension_key, 0, sizeof(state->extension_key));
     state->extension_key_dirty = true;
+    state->center_reports = CENTER_REPORTS;
     memcpy(state->extension_regs.identifier, EXP_ID_CODE_CLASSIC_CONTROLLER,
            sizeof(state->extension_regs.identifier));
     bm_classic_format(&classic, 0, analog);
@@ -257,7 +261,12 @@ static void update_classic_from_bloopair(wupc_bridge_state_t *state,
     u8 analog[BM_CLASSIC_ANALOG_AXIS__NUM];
     u16 buttons;
     struct wiimote_extension_data_format_classic_t classic;
-    bloopair_compat_map_classic(report, &buttons, analog);
+    BloopairReportBuffer shown = *report;
+
+    state->bloopair_input = *report;
+    if (state->center_reports)
+        shown.left_stick_x = shown.left_stick_y = shown.right_stick_x = shown.right_stick_y = 0;
+    bloopair_compat_map_classic(&shown, &buttons, analog);
     bm_classic_format(&classic, buttons, analog);
     memcpy(state->extension_regs.controller_data, &classic, sizeof(classic));
 }
@@ -368,6 +377,8 @@ static bool extension_write(wupc_bridge_state_t *state, const void *src, u16 add
     if ((address + size > ENCRYPTION_KEY_DATA_BEGIN) && (address < ENCRYPTION_KEY_DATA_END))
         state->extension_key_dirty = true;
     memcpy((u8 *)&state->extension_regs + address, src, size);
+    // the wii takes the first position as the center
+    state->center_reports = CENTER_REPORTS;
     return true;
 }
 
@@ -851,6 +862,11 @@ static u32 rewrite_input_packet(wupc_bridge_state_t *state, hci_acldata_hdr_t *a
         write_pointer(state, &report_data[ir_offset], ir_size);
 
     if (ext_size && !state->sideways) {
+        if (state->center_reports) {
+            BloopairReportBuffer input = state->bloopair_input;
+            --state->center_reports;
+            update_classic_from_bloopair(state, &input);
+        }
         memcpy(&report_data[ext_offset], state->extension_regs.controller_data, ext_size);
         if (state->extension_regs.encryption == ENCRYPTION_ENABLED) {
             if (state->extension_key_dirty) {
@@ -976,10 +992,8 @@ void wupc_bridge_prepare_virtual(u16 virt_handle)
 void wupc_bridge_update_virtual(u16 virt_handle, const BloopairReportBuffer *report)
 {
     wupc_bridge_state_t *state = find_state_by_handle(virt_handle);
-    if (state && state->is_wupc && report) {
-        state->bloopair_input = *report;
+    if (state && state->is_wupc && report)
         update_classic_from_bloopair(state, report);
-    }
 }
 
 void wupc_bridge_set_sideways(u16 virt_handle, bool sideways, bool tell)
@@ -998,7 +1012,11 @@ void wupc_bridge_set_sideways(u16 virt_handle, bool sideways, bool tell)
 bool wupc_bridge_moving(u16 virt_handle)
 {
     const wupc_bridge_state_t *state = find_state_by_handle(virt_handle);
-    return state && (state->pointing || shaking(state));
+    if (!state)
+        return false;
+    if (state->sideways)
+        return state->pointing || shaking(state);
+    return state->center_reports && input_report_ext_size(state->reporting_mode);
 }
 
 bool wupc_bridge_send_virtual_input(u16 virt_handle)
