@@ -288,7 +288,7 @@ static ipcmessage *wii_request(ipcmessage *msg, int *ret)
     if (command ? in + io < 7 || vector[1].len < 1 || vector[4].len < 2 || vector[6].len < 3
                 : in + io < 3 || vector[0].len < 1 || vector[1].len < 2)
         return msg;
-    InvalidateVector(vector, in, io);
+    // kernel cleared the cache already
 
     if (command) {
         if (*(u8 *)vector[1].data != EP_HCI_CTRL || wii_command(msg, vector))

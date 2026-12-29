@@ -100,19 +100,6 @@ typedef struct ipcmessage {
 
 /* Functions */
 
-static inline void InvalidateVector(ioctlv *vector, u32 inlen, u32 iolen)
-{
-	u32 cnt;
-
-	for (cnt = 0; cnt < (inlen + iolen); cnt++) {
-		void *buffer = vector[cnt].data;
-		u32   len    = vector[cnt].len;
-
-		/* Invalidate cache */
-		os_sync_before_read(buffer, len);
-	}
-}
-
 static inline void FlushVector(ioctlv *vector, u32 inlen, u32 iolen)
 {
 	u32 cnt;
