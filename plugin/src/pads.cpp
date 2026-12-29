@@ -10,6 +10,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 
+bool gClassicPro = true;
+
 namespace {
 
 int HexNibble(char c)
@@ -64,8 +66,9 @@ PadType TypeOfPad(const uint8_t *header)
 }
 
 // P2D1 + 23 byte entries: addr as on air, type, key as on air (0 = none)
+// P2D2 = classic controller, not pro
 struct OtherPads {
-    uint8_t data[4 + 10 * 23] = {'P', '2', 'D', '1'};
+    uint8_t data[4 + 10 * 23] = {'P', '2', 'D', static_cast<uint8_t>(gClassicPro ? '1' : '2')};
     size_t used = 4;
 
     void Add(const uint8_t *addr, PadType type, const uint8_t *key)

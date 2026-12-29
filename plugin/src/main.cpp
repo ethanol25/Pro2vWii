@@ -2,6 +2,7 @@
 #include "launch.h"
 #include "log.h"
 #include "menu_screen.h"
+#include "pads.h"
 #include "updater.h"
 
 #include <coreinit/debug.h>
@@ -47,6 +48,12 @@ void OnFastHandChanged(ConfigItemBoolean *, bool value)
 {
     SetFastHand(value);
     WUPSStorageAPI_StoreS32(nullptr, "fastHand", value);
+}
+
+void OnClassicProChanged(ConfigItemBoolean *, bool value)
+{
+    gClassicPro = value;
+    WUPSStorageAPI_StoreS32(nullptr, "classicPro", value);
 }
 
 void OnCheckUpdatesChanged(ConfigItemBoolean *, bool value)
@@ -103,6 +110,11 @@ WUPSConfigAPICallbackStatus MenuOpen(WUPSConfigCategoryHandle root)
                                               OnFastHandChanged, "Fast", "Normal") != WUPSCONFIG_API_RESULT_SUCCESS)
         return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 
+    if (WUPSConfigItemBoolean_AddToCategoryEx(root, "classicPro", "Wii sees them as", true, gClassicPro,
+                                              OnClassicProChanged, "Classic Controller Pro",
+                                              "Classic Controller") != WUPSCONFIG_API_RESULT_SUCCESS)
+        return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
+
     if (WUPSConfigItemBoolean_AddToCategoryEx(root, "checkUpdates", "Check for updates", true, gCheckUpdates,
                                               OnCheckUpdatesChanged, "On", "Off") != WUPSCONFIG_API_RESULT_SUCCESS)
         return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
@@ -133,6 +145,10 @@ INITIALIZE_PLUGIN()
     stored = 1;
     if (WUPSStorageAPI_GetS32(nullptr, "fastHand", &stored) == WUPS_STORAGE_ERROR_SUCCESS)
         gFastHand = stored != 0;
+
+    stored = 1;
+    if (WUPSStorageAPI_GetS32(nullptr, "classicPro", &stored) == WUPS_STORAGE_ERROR_SUCCESS)
+        gClassicPro = stored != 0;
 
     stored = 1;
     if (WUPSStorageAPI_GetS32(nullptr, "checkUpdates", &stored) == WUPS_STORAGE_ERROR_SUCCESS)

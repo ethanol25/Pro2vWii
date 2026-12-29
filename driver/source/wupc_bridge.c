@@ -202,7 +202,8 @@ static void reset_extension(wupc_bridge_state_t *state)
     memset(&state->extension_key, 0, sizeof(state->extension_key));
     state->extension_key_dirty = true;
     state->center_reports = CENTER_REPORTS;
-    memcpy(state->extension_regs.identifier, EXP_ID_CODE_CLASSIC_CONTROLLER,
+    memcpy(state->extension_regs.identifier,
+           files_classic_pro() ? EXP_ID_CODE_CLASSIC_PRO : EXP_ID_CODE_CLASSIC_CONTROLLER,
            sizeof(state->extension_regs.identifier));
     bm_classic_format(&classic, 0, analog);
     memcpy(state->extension_regs.controller_data, &classic, sizeof(classic));

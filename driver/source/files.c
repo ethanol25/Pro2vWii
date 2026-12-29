@@ -16,6 +16,7 @@
 //   p2vwii.keys  P2K1 + 33 bytes each: addr, type, key, rand, ediv
 //   p2vwii.map   P2M1 + 78 bytes each: addr, 18 pro button masks (be)
 //   p2vwii.pads  P2D1 + 23 bytes each: addr, type, key (0 = none)
+//                P2D2 = classic controller, not pro
 #define KEY_ENTRY 33
 #define MAP_ENTRY (6 + BLOOPAIR_XBOX_BUTTONS * 4)
 #define PAD_ENTRY 23
@@ -163,7 +164,7 @@ static void load_other_pads(void)
     p2log("pads ");
     p2log_hex((u32)n, 8);
     p2log("\n");
-    if (n < 4 || memcmp(s_pads, "P2D1", 4) != 0)
+    if (n < 4 || memcmp(s_pads, "P2D", 3) != 0)
         return;
     for (s32 off = 4; off + PAD_ENTRY <= n; off += PAD_ENTRY) {
         const u8 *e = s_pads + off;
@@ -172,6 +173,11 @@ static void load_other_pads(void)
         p2log_bytes(e, 7);
         p2log("\n");
     }
+}
+
+bool files_classic_pro(void)
+{
+    return s_pads[3] != '2';
 }
 
 void files_load_pads(void)
