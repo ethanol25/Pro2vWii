@@ -12,6 +12,7 @@
 #include "ipc.h"
 #include "pad_usb.h"
 #include "pro2_log.h"
+#include "reload.h"
 #include "syscalls.h"
 #include "usb.h"
 #include "utils.h"
@@ -426,7 +427,10 @@ __attribute__((used)) s32 pro2vwii_oh1_bootstrap(const char *name, s32 queue)
     p2log_hex(vc_boots(), 2);
     p2log("\n");
 #else
-    p2log("pro2vwii boot\n");
+    p2log_boot(reload_count());
+    p2log("pro2vwii boot ");
+    p2log_hex(reload_count(), 2);
+    p2log("\n");
 #endif
     wupc_bridge_init();
     return ret;

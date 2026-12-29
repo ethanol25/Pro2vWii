@@ -17,11 +17,10 @@ extern int32_t gScreen;
 extern bool gFastHand;
 void SetFastHand(bool fast);
 
-// false on other menu versions
-extern bool gKnowsScreen;
-
 // buttons held on any pro pad, dialog_pad.cpp
 uint32_t HeldProButtons();
+
+bool InWiiUMenu();
 
 void MenuScreenInit();
 void MenuScreenStart();

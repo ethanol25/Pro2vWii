@@ -9,11 +9,11 @@
 #define ISFS_DELETE 0x07
 #define ISFS_CREATE 0x09
 
-#ifdef PRO2VWII_VC
 // one per ios start
+#ifdef PRO2VWII_VC
 static char s_path[] = "/shared2/pro2vwii.vc0";
 #else
-static const char s_path[] = "/shared2/pro2vwii.log";
+static char s_path[] = "/shared2/pro2vwii.log";
 #endif
 static char s_buf[P2LOG_SIZE] ATTRIBUTE_ALIGN(32);
 static u32 s_len;
@@ -31,12 +31,15 @@ struct isfs_attr {
 static struct isfs_attr s_attr ATTRIBUTE_ALIGN(32);
 static char s_pathbuf[64] ATTRIBUTE_ALIGN(32);
 
-#ifdef PRO2VWII_VC
 void p2log_boot(u32 n)
 {
+#ifndef PRO2VWII_VC
+    // first one stays .log
+    if (!n)
+        return;
+#endif
     s_path[sizeof(s_path) - 2] = (char)('0' + (n > 9 ? 9 : n));
 }
-#endif
 
 void p2log(const char *s)
 {

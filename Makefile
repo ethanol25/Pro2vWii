@@ -3,7 +3,8 @@
 #   make check     c2w without the patch = nintendo's file
 #   make gcc | driver | images | plugin
 #
-# needs devkitARM, devkitPPC, wut, wups, libmocha, libfunctionpatcher, openssl, xz
+# needs devkitARM, devkitPPC, wut, wups, wiiu-curl, openssl, xz
+#   libmocha, libfunctionpatcher, libcurlwrapper, libnotifications
 # in original/, from your own wii u
 #   c2w-osv0.img   slc:/title/00050010/10004000/code/c2w.img
 #   c2w-osv1.img   slc:/title/00050010/10004001/code/c2w.img
@@ -102,9 +103,9 @@ $(O)/patched/%/gen/pro2vwii_cfg.h: $(O)/driver/%/driver.elf
 	@mkdir -p $(@D)
 	@$(PREFIX)objcopy -O binary -j .text -j .rodata $< $(@D)/seg0.bin
 	@$(PREFIX)objcopy -O binary -j .data $< $(@D)/seg1.bin
-	@# vc: clean .data behind the code
-	@[ $* = wii ] || cat $(@D)/seg1.bin >> $(@D)/seg0.bin
-	@size=$$(stat -c %s $(@D)/seg0.bin); [ $$size -le $$((0x9000)) -a $$((size % 4)) = 0 ] || { echo "driver is too big"; exit 1; }
+	@# clean .data behind the code
+	@cat $(@D)/seg1.bin >> $(@D)/seg0.bin
+	@size=$$(stat -c %s $(@D)/seg0.bin); [ $$size -le $$(($(call sym,DRIVER_DATA,) - $(call sym,DRIVER_CODE,))) -a $$((size % 4)) = 0 ] || { echo "driver is too big"; exit 1; }
 	@$(XZ) -c $(@D)/seg0.bin > $(@D)/seg0.lzma
 	@# thumb bl to our start
 	@set -e; size=$$(stat -c %s $(@D)/seg0.bin); boot=$(call sym,pro2vwii_oh1_bootstrap,& ~1); \
@@ -114,7 +115,7 @@ $(O)/patched/%/gen/pro2vwii_cfg.h: $(O)/driver/%/driver.elf
 	  echo "LZMA_LC 1"; echo "LZMA_LP 1"; echo "LZMA_PB 1"; \
 	  echo "RECV_HOOK_THUMB $(call sym,OH1_IOS_ReceiveMessage_hook,| 1)"; \
 	  echo "REPLY_HOOK_THUMB $(call sym,OH1_IOS_ResourceReply_hook,| 1)"; \
-	  [ $* = wii ] || echo "RELAUNCH_THUMB $(call sym,pro2vwii_vc_relaunch,| 1)"; \
+	  if [ $* = wii ]; then echo "RELOAD $(call sym,pro2vwii_reload,)"; else echo "RELAUNCH_THUMB $(call sym,pro2vwii_vc_relaunch,| 1)"; fi; \
 	  echo "BOOTSTRAP_BL $$(((0xf000 | s << 10 | (off >> 12 & 0x3ff)) << 16 | 0xd000 | ((off >> 23 & 1) ^ s ^ 1) << 13 | ((off >> 22 & 1) ^ s ^ 1) << 11 | (off >> 1 & 0x7ff)))"; \
 	  echo "SEG0_VADDR $(call sym,DRIVER_CODE,)"; echo "SEG0_PADDR $(call sym,DRIVER_CODE,)"; echo "SEG0_FLAGS 0xf00005"; \
 	  echo "SEG1_VADDR $(call sym,DRIVER_DATA,)"; echo "SEG1_PADDR $(call sym,DRIVER_DATA,)"; echo "SEG1_FLAGS 0xf00006"; \

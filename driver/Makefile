@@ -6,9 +6,10 @@ OUT    ?= ../build/driver
 
 # where the ios has room for us
 wii_FLAGS :=
-wii_CODE  := 0x138c0000
-wii_DATA  := 0x138c9000
-vc_FLAGS  := -DPRO2VWII_VC
+# free in every ios from 28 up
+wii_CODE  := 0x136c0000
+wii_DATA  := 0x136cc000
+vc_FLAGS  := -DPRO2VWII_VC -flto
 vc_CODE   := 0x138d9000
 vc_DATA   := 0x138e2000
 
@@ -16,11 +17,12 @@ ARCH   := -mcpu=arm926ej-s -mthumb -mthumb-interwork -mbig-endian
 CFLAGS := $(ARCH) -std=gnu11 -Os -g3 -DNDEBUG -ffreestanding -fomit-frame-pointer \
           -ffunction-sections -fno-builtin -Wall -Iinclude
 KEEP   := pro2vwii_oh1_bootstrap OH1_IOS_ReceiveMessage_hook OH1_IOS_ResourceReply_hook
+wii_KEEP := pro2vwii_reload
 vc_KEEP := pro2vwii_vc_relaunch
 
 SOURCES := main pad_usb files events hci_state injmessage small_div wupc_bridge bloopair_compat ble_host ble_pads \
            classic_pads pad_device vwii_virtual libc wiimote_crypto conf pro2_log
-wii_SOURCES := $(SOURCES) syscalls
+wii_SOURCES := $(SOURCES) syscalls reload reload_entry
 vc_SOURCES  := $(SOURCES) vc drc_pad syscalls
 
 all: $(OUT)/wii/driver.elf $(OUT)/vc/driver.elf
@@ -42,5 +44,7 @@ $(OUT)/$(1)/driver.elf: $$($(1)_SOURCES:%=$(OUT)/$(1)/%.o) link.ld
 endef
 $(eval $(call variant,wii))
 $(eval $(call variant,vc))
+# gcc calls these on its own
+$(OUT)/vc/libc.o $(OUT)/vc/small_div.o: vc_FLAGS += -fno-lto
 
 .PHONY: all

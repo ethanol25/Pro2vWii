@@ -2,7 +2,7 @@
 #   make [IMAGES=folder] [WUPS_ROOT=...] [LIBS_ROOT=...]
 #     IMAGES      c2w_wii.img, c2w_vc.img and remotes.img
 #     LIBS_ROOT   more include/ and lib/ folders
-# require wups wut libfunctionpatcher libmocha
+# require wups wut wiiu-curl libfunctionpatcher libmocha libcurlwrapper libnotifications
 .SUFFIXES:
 
 ifeq ($(strip $(DEVKITPRO)),)
@@ -21,7 +21,7 @@ CFLAGS   := -Ofast $(MACHDEP) -Wall -Wextra -ffunction-sections $(INCLUDE) -D__W
 CXXFLAGS := $(CFLAGS) -std=gnu++20
 ASFLAGS  := $(ARCH)
 LDFLAGS  := $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map) $(WUPSSPECS)
-LIBS     := -lfunctionpatcher -lwups -lmocha -lwut
+LIBS     := -lfunctionpatcher -lcurlwrapper -lnotifications -lwups -lmocha -lwut
 LIBDIRS  := $(LIBS_ROOT) $(PORTLIBS) $(WUPS_ROOT) $(WUT_ROOT) $(WUT_ROOT)/usr
 
 ifneq ($(BUILD),$(notdir $(CURDIR)))

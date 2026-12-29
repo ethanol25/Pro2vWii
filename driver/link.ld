@@ -4,7 +4,7 @@ ENTRY(pro2vwii_oh1_bootstrap)
 
 /* room inside the ios */
 MEMORY {
-	exe(rx)  : ORIGIN = DRIVER_CODE, LENGTH = 0x9000
+	exe(rx)  : ORIGIN = DRIVER_CODE, LENGTH = DRIVER_DATA - DRIVER_CODE
 	data(rw) : ORIGIN = DRIVER_DATA, LENGTH = 0xE000
 }
 

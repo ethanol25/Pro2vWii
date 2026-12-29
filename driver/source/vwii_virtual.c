@@ -340,7 +340,7 @@ static void Tick(Remote *remote)
         wupc_bridge_update_virtual(remote->handle, &remote->last_report);
     } else if (remote->state == VIRTUAL_ACTIVE && remote->input_dirty && acl_has_room()) {
         if (wupc_bridge_send_virtual_input(remote->handle))
-            remote->input_dirty = wupc_bridge_shaking(remote->handle);
+            remote->input_dirty = wupc_bridge_moving(remote->handle);
     }
 }
 

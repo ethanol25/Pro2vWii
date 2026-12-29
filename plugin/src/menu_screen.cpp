@@ -1,57 +1,45 @@
 #include "menu_screen.h"
 #include "dialog_pad.h"
 #include "log.h"
+#include "menu_find.h"
 
 #include <coreinit/memorymap.h>
+#include <coreinit/time.h>
 #include <coreinit/title.h>
 #include <function_patcher/function_patching.h>
 #include <padscore/wpad.h>
 #include <vpad/input.h>
 
-// "select a display option", us menu (men.rpx 0005001010040100)
+// "select a display option"
 // replaces the menu's own question
 int32_t gScreen = SCREEN_ASK;
-bool gKnowsScreen = false;
 bool gFastHand = true;
 
 namespace {
 
-constexpr uint64_t kMenuUs = 0x0005001010040100ull;
+// jpn, usa, eur
+constexpr uint64_t kMenus[] = {0x0005001010040000ull, 0x0005001010040100ull, 0x0005001010040200ull};
 
-// men.rpx addresses, shifted at runtime
-uint32_t gShift = 0;
-bool gFound = false;
+bool gSearched = false;
 int gTries = 0;
 constexpr int kMaxTries = 300;
+uint32_t gPlaces[MENU_PLACES] = {};
 
-// right after the menu's only KPADReadEx call
-constexpr uint32_t kReadReturn = 0x024300e4;
-constexpr uint32_t kReadReturnWord = 0x907d0f00;
-
-constexpr uint32_t kNoTvMode = 0x0222020c;   // int ()
-constexpr uint32_t kSetScreen = 0x0224cf24;  // bool (self, int *type)
-constexpr uint32_t kLeave = 0x0224cfa4;      // void (self, int *reason), 1 = cancel
-constexpr uint32_t kLaunch = 0x0224d110;     // void (self)
-constexpr uint32_t kCheckTv = 0x0224d184;    // void (self), launches when the tv is fine
-constexpr uint32_t kAsk = 0x0224d208;        // void (self)
-// per frame, screen + popups
-constexpr uint32_t kSelect = 0x022166c4;
-constexpr uint32_t kGamePadOnly = 0x02216a70;
-constexpr uint32_t kHdmiError = 0x02216bd4;
-constexpr uint32_t kHaiError = 0x02216e00;
-constexpr uint32_t kRetry = 0x02217074;
+// both sides of the caller, the code is 6.5 mb
+constexpr uint32_t kSearch = 0x700000;
+constexpr uint32_t kPage = 0x1000;
+constexpr uint32_t kCodeStart = 0x02000000;
+constexpr uint32_t kCodeEnd = 0x10000000;
 
 // pro hand: position += stick * half screen height * speed
 struct HandSpeed {
-    uint32_t high;      // lis rN, speed@ha
+    MenuPlace place;    // lis rN, speed@ha
     uint32_t low;       // lfs f0, speed@l(rN)
-    uint32_t move;      // fmuls with it
-    uint32_t moveWord;
 };
 // general, home screen
 constexpr HandSpeed kHands[] = {
-    {0x02039adc, 0x02039aec, 0x02039afc, 0xed8a0032},
-    {0x022008b8, 0x022008c0, 0x022008f0, 0xed0c0032},
+    {MENU_HAND, 0x10},
+    {MENU_HAND_HOME, 0x08},
 };
 constexpr float kHandStock = 1.0f / 30.0f;
 // same speed as dialog_pad.cpp
@@ -59,53 +47,19 @@ constexpr float kHandSpeed = 1.6f * 16.0f / 9.0f / 60.0f;
 
 float *gHandValues[2] = {};
 
-struct Guard {
-    uint32_t address;
-    uint32_t word;
-};
-
-constexpr Guard kGuards[] = {
-    {kNoTvMode, 0x7c0802a6},      {kNoTvMode + 4, 0x9421fff0},  {kNoTvMode + 0x18, 0x2c0c0000},
-    {kSetScreen, 0x7c0802a6},     {kSetScreen + 0xc, 0x7c9f2378}, {kSetScreen + 0x18, 0x801f0000},
-    {kLeave, 0x7c0802a6},         {kLeave + 0xc, 0x7c7e1b78},
-    {kLaunch, 0x7c0802a6},        {kLaunch + 0x14, 0x801f002c}, {kLaunch + 0x18, 0x2c000002},
-    {kCheckTv, 0x7c0802a6},       {kCheckTv + 0x18, 0x4bfffe69}, {kCheckTv + 0x1c, 0x2c030000},
-    {kAsk, 0x7c0802a6},           {kAsk + 4, 0x9421ffe8},       {kAsk + 0x14, 0x4bfd2ff1},
-    {kAsk + 0x18, 0x2c030000},    {kAsk + 0x1c, 0x40820028},
-    {kSelect, 0x7c0802a6},        {kSelect + 0x4, 0x9421ffe8},  {kSelect + 0x14, 0x801f0018},
-    {kGamePadOnly, 0x7c0802a6},   {kGamePadOnly + 0x4, 0x9421ffd8}, {kGamePadOnly + 0x18, 0x801f0018},
-    {kHdmiError, 0x7c0802a6},     {kHdmiError + 0x4, 0x9421ffe8}, {kHdmiError + 0x14, 0x819f0018},
-    {kHaiError, 0x7c0802a6},      {kHaiError + 0x4, 0x9421ffe8},  {kHaiError + 0x14, 0x819f0018},
-    {kRetry, 0x7c0802a6},         {kRetry + 0x4, 0x9421fff0},   {kRetry + 0x14, 0x819f0018},
-};
-
 bool gPatcher = false;
-PatchedFunctionHandle gHandles[6] = {};
+PatchedFunctionHandle gHandles[5] = {};
 int gHandleCount = 0;
 
-uint32_t At(uint32_t address)
+bool Mapped(uint32_t address)
 {
-    return address + gShift;
+    return OSEffectiveToPhysical(address) != 0;
 }
 
-// 0 = not mapped
-uint32_t Word(uint32_t address)
+template <typename Function>
+Function *Menu(MenuPlace place)
 {
-    return OSEffectiveToPhysical(address) ? *reinterpret_cast<const uint32_t *>(address) : 0;
-}
-
-bool MatchesAt(uint32_t shift)
-{
-    for (const Guard &g : kGuards) {
-        const uint32_t word = Word(g.address + shift);
-        if (word != g.word) {
-            Log("menu shift %x: %08x has %08x, wanted %08x\n", static_cast<unsigned>(shift),
-                static_cast<unsigned>(g.address), static_cast<unsigned>(word),
-                static_cast<unsigned>(g.word));
-            return false;
-        }
-    }
-    return true;
+    return reinterpret_cast<Function *>(gPlaces[place]);
 }
 
 float HandValue()
@@ -118,19 +72,14 @@ void SpeedUpHands()
 {
     int found = 0;
     for (const HandSpeed &hand : kHands) {
-        const uint32_t high = Word(At(hand.high));
-        const uint32_t low = Word(At(hand.low));
-        const bool known = (high & 0xfc1f0000) == 0x3c000000 && (low & 0xffe00000) == 0xc0000000 &&
-                           ((high >> 21) & 31) == ((low >> 16) & 31) &&
-                           Word(At(hand.move)) == hand.moveWord;
-        if (!known) {
-            Log("menu hand code differs, %08x %08x\n", static_cast<unsigned>(high),
-                static_cast<unsigned>(low));
+        const uint32_t at = gPlaces[hand.place];
+        if (!at)
             continue;
-        }
+        const uint32_t high = *reinterpret_cast<const uint32_t *>(at);
+        const uint32_t low = *reinterpret_cast<const uint32_t *>(at + hand.low);
         const uint32_t address = (high << 16) + static_cast<int16_t>(low);
         auto speed = reinterpret_cast<float *>(address);
-        if ((address & 3) || !OSEffectiveToPhysical(address)) {
+        if ((address & 3) || !Mapped(address)) {
             Log("menu hand speed not at %08x\n", static_cast<unsigned>(address));
             continue;
         }
@@ -158,21 +107,23 @@ bool WantsToChoose()
 DECL_FUNCTION(void, MenuAsksForScreen, uint8_t *self)
 {
     // 0x30 = wii vc title
-    if (gScreen <= SCREEN_ASK || gScreen >= SCREEN_COUNT || self[0x30] != 0 || WantsToChoose() ||
-        reinterpret_cast<int (*)()>(At(kNoTvMode))() != 0) {
+    const int vc = self[0x30];
+    if (gScreen <= SCREEN_ASK || gScreen >= SCREEN_COUNT || WantsToChoose() ||
+        Menu<int()>(MENU_NO_TV_MODE)() != 0) {
+        Log("menu asks for the screen, vc %d\n", vc);
         real_MenuAsksForScreen(self);
         return;
     }
 
     int32_t type = gScreen;
-    if (!reinterpret_cast<int (*)(uint8_t *, int32_t *)>(At(kSetScreen))(self, &type)) {
+    if (!Menu<int(uint8_t *, int32_t *)>(MENU_SET_SCREEN)(self, &type)) {
         Log("menu refused screen %d\n", static_cast<int>(gScreen));
         int32_t reason = 1;
-        reinterpret_cast<void (*)(uint8_t *, int32_t *)>(At(kLeave))(self, &reason);
+        Menu<void(uint8_t *, int32_t *)>(MENU_LEAVE)(self, &reason);
         return;
     }
-    Log("screen skipped, type %d\n", static_cast<int>(gScreen));
-    reinterpret_cast<void (*)(uint8_t *)>(At(gScreen == SCREEN_BOTH ? kLaunch : kCheckTv))(self);
+    Log("screen skipped, type %d, vc %d\n", static_cast<int>(gScreen), vc);
+    Menu<void(uint8_t *)>(gScreen == SCREEN_BOTH ? MENU_LAUNCH : MENU_CHECK_TV)(self);
 }
 
 #define SCREEN_FRAME(name)              \
@@ -182,25 +133,24 @@ DECL_FUNCTION(void, MenuAsksForScreen, uint8_t *self)
         real_##name(screen);            \
     }
 
+// "supports the gamepad" question works with pros on its own
 SCREEN_FRAME(SelectFrame)
 SCREEN_FRAME(GamePadOnlyFrame)
 SCREEN_FRAME(HdmiErrorFrame)
 SCREEN_FRAME(HaiErrorFrame)
-SCREEN_FRAME(RetryFrame)
 
-#define MENU_PATCH(name, address)                                                      \
-    REPLACE_FUNCTION_VIA_ADDRESS_FOR_PROCESS(name, OSEffectiveToPhysical(At(address)),    \
-                                             At(address), FP_TARGET_PROCESS_WII_U_MENU)
+#define MENU_PATCH(name, place)                                                                \
+    REPLACE_FUNCTION_VIA_ADDRESS_FOR_PROCESS(name, OSEffectiveToPhysical(gPlaces[place]),     \
+                                             gPlaces[place], FP_TARGET_PROCESS_WII_U_MENU)
 
 void HookScreen()
 {
     function_replacement_data_t patches[] = {
-        MENU_PATCH(MenuAsksForScreen, kAsk),
-        MENU_PATCH(SelectFrame, kSelect),
-        MENU_PATCH(GamePadOnlyFrame, kGamePadOnly),
-        MENU_PATCH(HdmiErrorFrame, kHdmiError),
-        MENU_PATCH(HaiErrorFrame, kHaiError),
-        MENU_PATCH(RetryFrame, kRetry),
+        MENU_PATCH(MenuAsksForScreen, MENU_ASK),
+        MENU_PATCH(SelectFrame, MENU_SELECT),
+        MENU_PATCH(GamePadOnlyFrame, MENU_GAMEPAD_ONLY),
+        MENU_PATCH(HdmiErrorFrame, MENU_HDMI_ERROR),
+        MENU_PATCH(HaiErrorFrame, MENU_HAI_ERROR),
     };
     for (auto &patch : patches) {
         bool active = false;
@@ -217,11 +167,46 @@ void HookScreen()
         }
         ++gHandleCount;
     }
-    gKnowsScreen = true;
-    Log("wii mode screen hooked, shift %x\n", static_cast<unsigned>(gShift));
+    Log("wii mode screen hooked\n");
+}
+
+void Search(uint32_t caller)
+{
+    uint32_t start = caller & ~(kPage - 1), end = start + kPage;
+    while (start - kPage >= kCodeStart && caller - start < kSearch && Mapped(start - kPage))
+        start -= kPage;
+    while (end < kCodeEnd && end - caller < kSearch && Mapped(end))
+        end += kPage;
+
+    int32_t found[MENU_PLACES];
+    const OSTime began = OSGetTime();
+    FindMenuPlaces(reinterpret_cast<const uint32_t *>(start), (end - start) / 4, found);
+    bool all = true;
+    for (int i = 0; i < MENU_PLACES; ++i) {
+        gPlaces[i] = found[i] < 0 ? 0 : start + found[i] * 4;
+        if (found[i] < 0) {
+            Log("menu place %d: %s\n", i, found[i] == -1 ? "not found" : "found twice");
+            all = all && i >= MENU_HAND;
+        }
+    }
+    Log("menu %08x: searched %08x-%08x in %d ms, screen %s\n", static_cast<unsigned>(OSGetTitleID()),
+        static_cast<unsigned>(start), static_cast<unsigned>(end),
+        static_cast<int>(OSTicksToMilliseconds(OSGetTime() - began)), all ? "known" : "unknown");
+    SpeedUpHands();
+    if (all)
+        HookScreen();
 }
 
 } // namespace
+
+bool InWiiUMenu()
+{
+    for (uint64_t menu : kMenus) {
+        if (OSGetTitleID() == menu)
+            return true;
+    }
+    return false;
+}
 
 void MenuScreenInit()
 {
@@ -233,8 +218,6 @@ void MenuScreenInit()
 void SetFastHand(bool fast)
 {
     gFastHand = fast;
-    if (OSGetTitleID() != kMenuUs)
-        return;
     for (float *value : gHandValues) {
         if (value)
             *value = HandValue();
@@ -245,44 +228,35 @@ void MenuScreenStart()
 {
     for (float *&value : gHandValues)
         value = nullptr;
-    gFound = false;
+    gSearched = false;
     gTries = 0;
 }
 
-// looks for the menu in KPADReadEx's callers
+// KPADReadEx's caller is in the menu's code
 void MenuScreenFind(const void *frame)
 {
-    if (gFound || gTries >= kMaxTries || !gPatcher || gHandleCount || OSGetTitleID() != kMenuUs)
+    if (gSearched || gTries >= kMaxTries || !gPatcher || gHandleCount || !InWiiUMenu())
         return;
     ++gTries;
 
-    uint32_t callers[8] = {};
     auto sp = reinterpret_cast<const uint32_t *>(frame);
-    for (uint32_t &caller : callers) {
+    for (int i = 0; i < 8; ++i) {
         sp = reinterpret_cast<const uint32_t *>(sp[0]);
-        if (!sp || !OSEffectiveToPhysical(reinterpret_cast<uint32_t>(sp)))
+        if (!sp || !Mapped(reinterpret_cast<uint32_t>(sp)))
             break;
-        caller = sp[1];
-        if ((caller & 3) || Word(caller) != kReadReturnWord)
-            continue;
-        gFound = true;
-        gShift = caller - kReadReturn;
-        SpeedUpHands();
-        if (MatchesAt(gShift))
-            HookScreen();
-        return;
+        const uint32_t caller = sp[1];
+        if (caller >= kCodeStart && caller < kCodeEnd && !(caller & 3) && Mapped(caller)) {
+            gSearched = true;
+            Search(caller);
+            return;
+        }
     }
-    if (gTries == kMaxTries) {
-        Log("menu code not found, callers");
-        for (uint32_t caller : callers)
-            Log(" %08x", static_cast<unsigned>(caller));
-        Log("\n");
-    }
+    if (gTries == kMaxTries)
+        Log("menu code not found\n");
 }
 
 void MenuScreenEnd()
 {
-    gKnowsScreen = false;
     while (gHandleCount > 0)
         FunctionPatcher_RemoveFunctionPatch(gHandles[--gHandleCount]);
 }

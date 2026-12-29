@@ -37,8 +37,6 @@ bool gArmed = false;
 bool gFirstSent = false;
 OSTime gOpened = 0;
 OSTime gSeen = 0;
-OSTime gInput = 0;
-bool gBack = false;
 
 // every button change
 struct Change {
@@ -188,8 +186,7 @@ void Arm()
     std::memset(gPads, 0, sizeof(gPads));
     gFirstSent = false;
     gChangeCount = 0;
-    gOpened = gInput = OSGetTime();
-    gBack = false;
+    gOpened = OSGetTime();
     for (int chan = 0; chan < 4; ++chan) {
         // skip the press that opened it
         uint32_t buttons = 0;
@@ -245,20 +242,6 @@ uint32_t HeldProButtons()
     return held;
 }
 
-extern "C" int32_t CMPTAcctSetDrcCtrlEnabled(int32_t enable);
-
-// 0 when the wii mode dialog opens
-DECL_FUNCTION(int32_t, CMPTAcctSetDrcCtrlEnabled, int32_t enable)
-{
-    const int32_t result = real_CMPTAcctSetDrcCtrlEnabled(enable);
-    if (enable != 0 && !gKnowsScreen)
-        DialogPadStop("gamepad back on");
-    // known menu tells us itself
-    if (enable == 0 && !gArmed && !gKnowsScreen)
-        Arm();
-    return result;
-}
-
 namespace {
 
 // furthest pro stick in the menu, 1/100
@@ -288,7 +271,7 @@ DECL_FUNCTION(uint32_t, KPADReadEx, KPADChan chan, KPADStatus *data, uint32_t si
 {
     MenuScreenFind(__builtin_frame_address(0));
     uint32_t count = real_KPADReadEx(chan, data, size, error);
-    if (gArmed && gKnowsScreen && OSTicksToMilliseconds(OSGetTime() - gSeen) > 250)
+    if (gArmed && OSTicksToMilliseconds(OSGetTime() - gSeen) > 250)
         DialogPadStop("closed");
     if (!gArmed && data && size && count && count <= size)
         WatchStick(data[0]);
@@ -304,18 +287,6 @@ DECL_FUNCTION(uint32_t, KPADReadEx, KPADChan chan, KPADStatus *data, uint32_t si
     pad.blocked &= buttons;
     buttons &= ~pad.blocked;
     MoveHand(pad, stick.x, stick.y);
-
-    if (buttons || stick.x != 0.0f || stick.y != 0.0f)
-        gInput = OSGetTime();
-    // no close event
-    if (!gKnowsScreen) {
-        const bool b = (buttons & WPAD_PRO_BUTTON_B) != 0;
-        if ((gBack && !b) || OSTicksToMilliseconds(OSGetTime() - gInput) > 30000) {
-            DialogPadStop("let go");
-            return count;
-        }
-        gBack = b;
-    }
 
     if (count == 0 || count > size)
         count = 1;
@@ -366,9 +337,19 @@ DECL_FUNCTION(int32_t, WPADProbe, WPADChan chan, WPADExtensionType *type)
     return result;
 }
 
+// kpad wants a classic format, bloopair goes quiet in those
+DECL_FUNCTION(int32_t, WPADSetDataFormat, WPADChan chan, WPADDataFormat format)
+{
+    WPADExtensionType type = static_cast<WPADExtensionType>(253);
+    if (gArmed && format != WPAD_FMT_PRO_CONTROLLER && real_WPADProbe(chan, &type) == 0 &&
+        type == WPAD_EXT_PRO_CONTROLLER)
+        return 0;
+    return real_WPADSetDataFormat(chan, format);
+}
+
 WUPS_MUST_REPLACE_FOR_PROCESS(WPADProbe, WUPS_LOADER_LIBRARY_PADSCORE, WPADProbe,
                               WUPS_FP_TARGET_PROCESS_WII_U_MENU);
-WUPS_MUST_REPLACE_FOR_PROCESS(CMPTAcctSetDrcCtrlEnabled, WUPS_LOADER_LIBRARY_NN_CMPT,
-                              CMPTAcctSetDrcCtrlEnabled, WUPS_FP_TARGET_PROCESS_WII_U_MENU);
+WUPS_MUST_REPLACE_FOR_PROCESS(WPADSetDataFormat, WUPS_LOADER_LIBRARY_PADSCORE, WPADSetDataFormat,
+                              WUPS_FP_TARGET_PROCESS_WII_U_MENU);
 WUPS_MUST_REPLACE_FOR_PROCESS(KPADReadEx, WUPS_LOADER_LIBRARY_PADSCORE, KPADReadEx,
                               WUPS_FP_TARGET_PROCESS_WII_U_MENU);

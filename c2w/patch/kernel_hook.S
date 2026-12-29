@@ -30,10 +30,14 @@ kernel_hook_end:
 .equ ABS_THUMB_JUMP,        0x4b004718
 .equ RECV_HOOK,             PRO2_RECV_HOOK_THUMB
 .equ REPLY_HOOK,            PRO2_REPLY_HOOK_THUMB
-.equ ORIGINAL_POSTLOAD,     0xffff24a8
 
 kernel_hook_start:
     stmdb sp!, {r0-r3, r12, lr}
+    b 1f
+    @ nintendo's own call, driver/source/reload.c changes it
+next_call:
+    .word 0xffff24a8
+1:
 
     ldr r0, [r7, #24]
     ldr r1, =OH1_ENTRY
@@ -84,7 +88,7 @@ kernel_hook_start:
 
 9:
     ldmia sp!, {r0-r3, r12, lr}
-    ldr r12, =ORIGINAL_POSTLOAD
+    ldr r12, next_call
     bx r12
 
 cache_code_line:

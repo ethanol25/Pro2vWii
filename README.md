@@ -25,7 +25,7 @@ Some games don't support the Classic Controller. Hold L + R + Minus for about a 
 
 Every controller borrows the spot of a Wii Remote that's synced to your Wii Mode. If you have less than 4 synced, Pro2vWii adds fake ones to the list. You need 1 Wii Remote paired to start, tho.
 
-Starting a game from the Wii Menu loads a new IOS without the driver in it. For now this is for the Wii Menu and VC injects.
+Starting a game from the Wii Menu loads a new IOS. Pro2vWii puts the driver back in when that happens, but it doesn't know every IOS yet, so some games (like Wii Sports) still won't see your controller.
 
 ## Why hasn't this been done before?
 
@@ -36,7 +36,7 @@ Because it's a pain in the ass.
 - If you get anything wrong, you get a black screen. No error message, just a black screen. Then you guess, rebuild, and try again. (seems to be common with Wii U homebrew, tho)
 - VC injects use a completely different IOS, so almost everything had to be figured out twice. It also resets itself every time a game starts, which throws the driver out unless you catch it.
 - There's barely any room. The VC driver has to fit in 36 KB, and it has less than 500 bytes left.
-- Games that load their own IOS don't work yet. The driver gets thrown out when that happens. VC injects have the same problem and that one's solved, so it should be fixable, it's just a lot more work.
+- Games load their own IOS, which throws the driver out. It has to be put back in every time, and every IOS version is a little different. Most of them should work now, but not all.
 
 ## What about my existing VC Injects with GamePad support?
 

@@ -92,25 +92,64 @@ bool HasPadFile(const uint8_t *addr)
     return file != nullptr;
 }
 
-// wii u pro controllers from ios-pad's pairing list
-void AddWiiUPros(OtherPads &pads)
+// ios-pad's pairing table, its pad list is right behind
+constexpr uint32_t kPairings = 0x121570e4;
+constexpr size_t kInfos = 0x90;
+constexpr size_t kInfoSize = 0x94;
+constexpr size_t kList = 0x694;
+constexpr size_t kEntrySize = 0x46;
+constexpr size_t kPairingMax = 10;
+
+// same byte order as bloopair's files
+const uint8_t *KeyInTable(const uint8_t *table, const uint8_t *addr)
 {
-    constexpr size_t kEntry = 0x46;
-    alignas(4) uint8_t list[(1 + 10 * kEntry + 3) & ~3u];
-    for (size_t i = 0; i < sizeof(list); i += 4) {
-        uint32_t word;
-        if (Mocha_IOSUKernelRead32(0x12157778 + i, &word) != MOCHA_RESULT_SUCCESS)
-            return;
-        std::memcpy(list + i, &word, 4);
+    static constexpr uint8_t kNone[16] = {};
+    for (size_t i = 0; i < kPairingMax; ++i) {
+        const uint8_t *info = table + kInfos + i * kInfoSize;
+        if (std::memcmp(info + 0x40, addr, 6) == 0)
+            return std::memcmp(info + 0x46, kNone, 16) != 0 ? info + 0x46 : nullptr;
     }
-    if (list[0] > 10)
+    return nullptr;
+}
+
+// wii u pro controllers + bloopair before 1.1.0, no files on the sd
+template <typename AddLayout>
+void AddFromConsole(OtherPads &pads, AddLayout addLayout)
+{
+    alignas(4) static uint8_t table[(kList + 1 + kPairingMax * kEntrySize + 3) & ~3u];
+    for (size_t i = 0; i < sizeof(table); i += 4) {
+        uint32_t word;
+        if (Mocha_IOSUKernelRead32(kPairings + i, &word) != MOCHA_RESULT_SUCCESS) {
+            Log("pairing table read failed\n");
+            return;
+        }
+        std::memcpy(table + i, &word, 4);
+    }
+    const uint8_t *list = table + kList;
+    if (list[0] > kPairingMax)
         return;
     for (size_t i = 0; i < list[0]; ++i) {
-        const uint8_t *e = list + 1 + i * kEntry;
+        const uint8_t *e = list + 1 + i * kEntrySize;
         const uint8_t magic = e[65];
+        if (HasPadFile(e))
+            continue;
+        if (magic == 0xB1 || magic == 0xB2) {
+            // same as a file's header
+            const uint8_t header[6] = {0, magic, e[66], e[67], e[68], e[69]};
+            const PadType type = TypeOfPad(header);
+            const uint8_t *key = KeyInTable(table, e);
+            if (type == PAD_NONE || type == PAD_STADIA) {
+                Log("no support for %02x%02x:%02x%02x\n", e[66], e[67], e[68], e[69]);
+                continue;
+            }
+            pads.Add(e, type, key);
+            Log("old bloopair pad, type %u, key %d\n", static_cast<unsigned>(type), key ? 1 : 0);
+            if (type == PAD_XBOX_ONE)
+                addLayout(e, "Xbox-One");
+            continue;
+        }
         // bloopair's pads have the same name
-        if (std::memcmp(e + 6, "Nintendo RVL-CNT-01-UC", 22) != 0 ||
-            (magic >= 0xB1 && magic <= 0xB4) || HasPadFile(e))
+        if (std::memcmp(e + 6, "Nintendo RVL-CNT-01-UC", 22) != 0 || magic == 0xB3 || magic == 0xB4)
             continue;
         pads.Add(e, PAD_WIIU_PRO, nullptr);
         Log("wii u pro controller\n");
@@ -144,9 +183,10 @@ void StagePads()
     OtherPads others;
 
     // this pad's layout, then its kind's
-    auto addLayout = [&](const char *name, const uint8_t *addr, const char *kind) {
+    auto addLayout = [&](const uint8_t *addr, const char *kind) {
         char own[160], all[160];
-        std::snprintf(own, sizeof(own), "/vol/external01/wiiu/bloopair/Controller-%.12s.conf", name);
+        std::snprintf(own, sizeof(own), "/vol/external01/wiiu/bloopair/Controller-%02X%02X%02X%02X%02X%02X.conf",
+                      addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]);
         std::snprintf(all, sizeof(all), "/vol/external01/wiiu/bloopair/Controller-%s.conf", kind);
         uint32_t map[18];
         if (mapsUsed + 78 > sizeof(maps) || !(ReadButtonMap(own, map) || ReadButtonMap(all, map)))
@@ -159,11 +199,9 @@ void StagePads()
     };
 
     DIR *dir = opendir(kDevices);
-    if (!dir) {
+    if (!dir)
         Log("no bloopair devices dir\n");
-        return;
-    }
-    while (struct dirent *entry = readdir(dir)) {
+    while (struct dirent *entry = dir ? readdir(dir) : nullptr) {
         const char *name = entry->d_name;
         if (std::strlen(name) != 16 || std::strcmp(name + 12, ".bin") != 0)
             continue;
@@ -197,7 +235,7 @@ void StagePads()
             others.Add(addr, type, data + 6);
             Log("key %s type %u\n", name, static_cast<unsigned>(type));
             if (type == PAD_XBOX_ONE)
-                addLayout(name, addr, "Xbox-One");
+                addLayout(addr, "Xbox-One");
             continue;
         }
         // b4 = ble
@@ -219,10 +257,11 @@ void StagePads()
         if (type == PAD_STADIA)
             others.Add(addr, type, nullptr);
         else
-            addLayout(name, addr, "Xbox-Series");
+            addLayout(addr, "Xbox-Series");
     }
-    closedir(dir);
-    AddWiiUPros(others);
+    if (dir)
+        closedir(dir);
+    AddFromConsole(others, addLayout);
 
     if (Mocha_MountFS("p2cmpt", nullptr, "/vol/storage_slccmpt01") != MOCHA_RESULT_SUCCESS) {
         Log("slccmpt mount failed\n");

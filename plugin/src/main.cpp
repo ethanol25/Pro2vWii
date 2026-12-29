@@ -2,15 +2,20 @@
 #include "launch.h"
 #include "log.h"
 #include "menu_screen.h"
+#include "updater.h"
 
 #include <coreinit/debug.h>
 #include <wups.h>
 #include <wups/config/WUPSConfigItemBoolean.h>
 #include <wups/config/WUPSConfigItemMultipleValues.h>
+#include <wups/config/WUPSConfigItemStub.h>
+
+#include <cstdio>
 
 WUPS_PLUGIN_NAME("Pro2vWii");
 WUPS_PLUGIN_DESCRIPTION("Bloopair controllers in Wii mode");
-WUPS_PLUGIN_VERSION("v0.8.2");
+#define VERSION "v0.8.3"
+WUPS_PLUGIN_VERSION(VERSION);
 WUPS_PLUGIN_AUTHOR("hyperway");
 WUPS_PLUGIN_LICENSE("GPLv3");
 
@@ -44,8 +49,42 @@ void OnFastHandChanged(ConfigItemBoolean *, bool value)
     WUPSStorageAPI_StoreS32(nullptr, "fastHand", value);
 }
 
+void OnCheckUpdatesChanged(ConfigItemBoolean *, bool value)
+{
+    gCheckUpdates = value;
+    WUPSStorageAPI_StoreS32(nullptr, "checkUpdates", value);
+}
+
+// starts when the settings close
+bool gUpdateChosen = false;
+
+void OnUpdateChanged(ConfigItemMultipleValues *, uint32_t value)
+{
+    gUpdateChosen = value == 1;
+}
+
+bool AddUpdateItem(WUPSConfigCategoryHandle root)
+{
+    const char *version = UpdaterNewVersion();
+    if (!version)
+        return true;
+    char text[64];
+    if (UpdaterInstalled()) {
+        std::snprintf(text, sizeof(text), "%s is installed, restart your Wii U", version);
+        return WUPSConfigItemStub_AddToCategory(root, text) == WUPSCONFIG_API_RESULT_SUCCESS;
+    }
+    std::snprintf(text, sizeof(text), "%s is out", version);
+    ConfigItemMultipleValuesPair choices[] = {{0, "Not now"}, {1, "Update"}};
+    return WUPSConfigItemMultipleValues_AddToCategory(root, "update", text, 0, 0, choices, 2,
+                                                      OnUpdateChanged) == WUPSCONFIG_API_RESULT_SUCCESS;
+}
+
 WUPSConfigAPICallbackStatus MenuOpen(WUPSConfigCategoryHandle root)
 {
+    gUpdateChosen = false;
+    if (!AddUpdateItem(root))
+        return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
+
     if (WUPSConfigItemBoolean_AddToCategoryEx(root, kModeKey, "Controllers in Wii mode", true, gEnabled,
                                               OnEnabledChanged, "On", "Off") != WUPSCONFIG_API_RESULT_SUCCESS)
         return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
@@ -64,12 +103,18 @@ WUPSConfigAPICallbackStatus MenuOpen(WUPSConfigCategoryHandle root)
                                               OnFastHandChanged, "Fast", "Normal") != WUPSCONFIG_API_RESULT_SUCCESS)
         return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
 
+    if (WUPSConfigItemBoolean_AddToCategoryEx(root, "checkUpdates", "Check for updates", true, gCheckUpdates,
+                                              OnCheckUpdatesChanged, "On", "Off") != WUPSCONFIG_API_RESULT_SUCCESS)
+        return WUPSCONFIG_API_CALLBACK_RESULT_ERROR;
+
     return WUPSCONFIG_API_CALLBACK_RESULT_SUCCESS;
 }
 
 void MenuClosed()
 {
     WUPSStorageAPI_SaveStorage(false);
+    if (gUpdateChosen)
+        UpdaterInstall();
 }
 
 } // namespace
@@ -88,7 +133,12 @@ INITIALIZE_PLUGIN()
     stored = 1;
     if (WUPSStorageAPI_GetS32(nullptr, "fastHand", &stored) == WUPS_STORAGE_ERROR_SUCCESS)
         gFastHand = stored != 0;
+
+    stored = 1;
+    if (WUPSStorageAPI_GetS32(nullptr, "checkUpdates", &stored) == WUPS_STORAGE_ERROR_SUCCESS)
+        gCheckUpdates = stored != 0;
     MenuScreenInit();
+    UpdaterInit(VERSION);
 
     WUPSConfigAPIOptionsV1 options = {.name = "Pro2vWii"};
     WUPSConfigAPI_Init(options, MenuOpen, MenuClosed);
@@ -99,16 +149,19 @@ ON_APPLICATION_START()
 {
     CopyVwiiLog();
     MenuScreenStart();
+    UpdaterStart(InWiiUMenu());
 }
 
 ON_APPLICATION_ENDS()
 {
+    UpdaterStop();
     LogStickMax();
     MenuScreenEnd();
 }
 
 ON_APPLICATION_REQUESTS_EXIT()
 {
+    UpdaterCancel();
     DialogPadStop("menu closing");
 }
 
@@ -126,7 +179,9 @@ template <typename Launch>
 static int32_t LaunchWii(const char *what, Launch launch)
 {
     DialogPadStop("launching");
-    Log("%s launch, %s\n", what, gEnabled ? "on" : "off");
+    // sd has to be quiet
+    UpdaterStop();
+    Log(VERSION " %s launch, %s\n", what, gEnabled ? "on" : "off");
 
     bool armed = false;
     if (gEnabled && !ArmLaunch(armed))

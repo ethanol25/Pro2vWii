@@ -19,7 +19,7 @@ bool wupc_bridge_send_virtual_input(u16 virt_handle);
 // remote without an extension
 void wupc_bridge_set_sideways(u16 virt_handle, bool sideways, bool tell);
 // needs a report every tick
-bool wupc_bridge_shaking(u16 virt_handle);
+bool wupc_bridge_moving(u16 virt_handle);
 
 // real wii u pro controllers
 void wupc_bridge_handle_remote_name_event(hci_remote_name_req_compl_ep *event);

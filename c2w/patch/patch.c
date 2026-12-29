@@ -28,6 +28,9 @@
 #define LOADMODULE_LITERAL_VA   0xffff17d4u
 #define LOADMODULE_LITERAL_OLD  0xffff24a8u
 #define KERNEL_HOOK_VA          0x13a7c000u
+// turns the mmu off before the next ios
+#define BOOT_LITERAL_VA         0xffff131cu
+#define BOOT_LITERAL_OLD        0xffff2584u
 
 struct elf32_ehdr {
     u8 ident[16];
@@ -324,6 +327,11 @@ static int merge_vwii_boot(u32 src, u32 src_size, u32 dst,
     if (!literal || get32((const volatile u8 *)literal) != LOADMODULE_LITERAL_OLD)
         return 0;
     put32((volatile u8 *)literal, KERNEL_HOOK_VA);
+
+    literal = elf_vaddr_to_file_ptr((u32)new_eh, new_elf_size, BOOT_LITERAL_VA);
+    if (!literal || get32((const volatile u8 *)literal) != BOOT_LITERAL_OLD)
+        return 0;
+    put32((volatile u8 *)literal, PRO2_RELOAD);
 #endif
 
     put32((volatile u8 *)(dst + 0x08), new_elf_size);

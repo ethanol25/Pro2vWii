@@ -53,6 +53,10 @@ typedef struct {
     // plain remote held sideways, no extension
     bool sideways;
     bool shake;
+    bool ir;
+    // right stick was used, held upright now
+    bool pointing;
+    s16 pointer_x, pointer_y;
 
     struct wiimote_extension_registers_t extension_regs;
     struct wiimote_encryption_key_t extension_key;
@@ -92,6 +96,10 @@ static u8 known_controller_type(const bdaddr_t *bdaddr)
 
 static void remember_controller(const bdaddr_t *bdaddr, u8 type)
 {
+#ifdef PRO2VWII_VC
+    // nobody asks there
+    return;
+#endif
     for (int i = 0; i < WUPC_BRIDGE_MAX_KNOWN; ++i) {
         if (s_known_controller_type[i] && bdaddr_equal(&s_known_wupc[i], bdaddr)) {
             s_known_controller_type[i] = type;
@@ -323,6 +331,7 @@ static void send_status(wupc_bridge_state_t *state)
     memset(&status, 0, sizeof(status));
     status.leds = state->leds;
     status.extension = !state->sideways;
+    status.ir = state->sideways && state->ir;
     status.battery_low = state->battery == 0;
     status.battery = (u8)battery;
     send_hid_input(state, INPUT_REPORT_ID_STATUS, &status, sizeof(status));
@@ -627,6 +636,8 @@ static void handle_hid_output(wupc_bridge_state_t *state, u8 *payload, u16 size,
     case OUTPUT_REPORT_ID_IR_ENABLE2:
         if (data_size >= sizeof(struct wiimote_output_report_enable_feature_t)) {
             const struct wiimote_output_report_enable_feature_t *feature = (const void *)data;
+            if (report_id == OUTPUT_REPORT_ID_IR_ENABLE)
+                state->ir = feature->enable;
             if (feature->ack)
                 send_ack(state, report_id, ERROR_CODE_SUCCESS);
         }
@@ -642,40 +653,111 @@ static void handle_hid_output(wupc_bridge_state_t *state, u8 *payload, u16 size,
     }
 }
 
-#define SIDEWAYS_STICK 570
-#define SIDEWAYS_SHAKE (BTN(BLOOPAIR_PRO_TRIGGER_L) | BTN(BLOOPAIR_PRO_TRIGGER_R) | \
+#define STICK_PUSHED 570
+#define SHAKE_SIDEWAYS (BTN(BLOOPAIR_PRO_TRIGGER_L) | BTN(BLOOPAIR_PRO_TRIGGER_R) | \
                         BTN(BLOOPAIR_PRO_TRIGGER_ZL) | BTN(BLOOPAIR_PRO_TRIGGER_ZR))
+#define SHAKE_POINTING (BTN(BLOOPAIR_PRO_TRIGGER_L) | BTN(BLOOPAIR_PRO_TRIGGER_R))
 
-// remote turned left, up = left
-static u16 sideways_buttons(const BloopairReportBuffer *in)
+static u16 remote_buttons(const BloopairReportBuffer *in, bool pointing)
 {
-    static const struct { u8 pro; u16 remote; } map[] = {
-        { BLOOPAIR_PRO_BUTTON_LEFT, WIIMOTE_BUTTON_UP },
-        { BLOOPAIR_PRO_BUTTON_RIGHT, WIIMOTE_BUTTON_DOWN },
-        { BLOOPAIR_PRO_BUTTON_UP, WIIMOTE_BUTTON_RIGHT },
-        { BLOOPAIR_PRO_BUTTON_DOWN, WIIMOTE_BUTTON_LEFT },
-        { BLOOPAIR_PRO_BUTTON_A, WIIMOTE_BUTTON_TWO },
-        { BLOOPAIR_PRO_BUTTON_B, WIIMOTE_BUTTON_ONE },
-        { BLOOPAIR_PRO_BUTTON_X, WIIMOTE_BUTTON_A },
-        { BLOOPAIR_PRO_BUTTON_Y, WIIMOTE_BUTTON_B },
-        { BLOOPAIR_PRO_BUTTON_PLUS, WIIMOTE_BUTTON_PLUS },
-        { BLOOPAIR_PRO_BUTTON_MINUS, WIIMOTE_BUTTON_MINUS },
-        { BLOOPAIR_PRO_BUTTON_HOME, WIIMOTE_BUTTON_HOME },
+    // sideways: turned left, up = left. pointing: zl and zr press while the thumb aims
+    static const struct { u8 pro; u16 remote[2]; } map[] = {
+        { BLOOPAIR_PRO_BUTTON_LEFT, { WIIMOTE_BUTTON_UP, WIIMOTE_BUTTON_LEFT } },
+        { BLOOPAIR_PRO_BUTTON_RIGHT, { WIIMOTE_BUTTON_DOWN, WIIMOTE_BUTTON_RIGHT } },
+        { BLOOPAIR_PRO_BUTTON_UP, { WIIMOTE_BUTTON_RIGHT, WIIMOTE_BUTTON_UP } },
+        { BLOOPAIR_PRO_BUTTON_DOWN, { WIIMOTE_BUTTON_LEFT, WIIMOTE_BUTTON_DOWN } },
+        { BLOOPAIR_PRO_BUTTON_A, { WIIMOTE_BUTTON_TWO, WIIMOTE_BUTTON_A } },
+        { BLOOPAIR_PRO_BUTTON_B, { WIIMOTE_BUTTON_ONE, WIIMOTE_BUTTON_B } },
+        { BLOOPAIR_PRO_BUTTON_X, { WIIMOTE_BUTTON_A, WIIMOTE_BUTTON_ONE } },
+        { BLOOPAIR_PRO_BUTTON_Y, { WIIMOTE_BUTTON_B, WIIMOTE_BUTTON_TWO } },
+        { BLOOPAIR_PRO_TRIGGER_ZR, { 0, WIIMOTE_BUTTON_A } },
+        { BLOOPAIR_PRO_TRIGGER_ZL, { 0, WIIMOTE_BUTTON_B } },
+        { BLOOPAIR_PRO_BUTTON_PLUS, { WIIMOTE_BUTTON_PLUS, WIIMOTE_BUTTON_PLUS } },
+        { BLOOPAIR_PRO_BUTTON_MINUS, { WIIMOTE_BUTTON_MINUS, WIIMOTE_BUTTON_MINUS } },
+        { BLOOPAIR_PRO_BUTTON_HOME, { WIIMOTE_BUTTON_HOME, WIIMOTE_BUTTON_HOME } },
     };
+    u32 pressed = in->buttons;
     u16 out = 0;
+
+    if (in->left_stick_x < -STICK_PUSHED)
+        pressed |= BTN(BLOOPAIR_PRO_BUTTON_LEFT);
+    if (in->left_stick_x > STICK_PUSHED)
+        pressed |= BTN(BLOOPAIR_PRO_BUTTON_RIGHT);
+    if (in->left_stick_y > STICK_PUSHED)
+        pressed |= BTN(BLOOPAIR_PRO_BUTTON_UP);
+    if (in->left_stick_y < -STICK_PUSHED)
+        pressed |= BTN(BLOOPAIR_PRO_BUTTON_DOWN);
     for (u32 i = 0; i < sizeof(map) / sizeof(map[0]); ++i) {
-        if (in->buttons & BTN(map[i].pro))
-            out |= map[i].remote;
+        if (pressed & BTN(map[i].pro))
+            out |= map[i].remote[pointing];
     }
-    if (in->left_stick_x < -SIDEWAYS_STICK)
-        out |= WIIMOTE_BUTTON_UP;
-    if (in->left_stick_x > SIDEWAYS_STICK)
-        out |= WIIMOTE_BUTTON_DOWN;
-    if (in->left_stick_y > SIDEWAYS_STICK)
-        out |= WIIMOTE_BUTTON_RIGHT;
-    if (in->left_stick_y < -SIDEWAYS_STICK)
-        out |= WIIMOTE_BUTTON_LEFT;
     return out;
+}
+
+static bool shaking(const wupc_bridge_state_t *state)
+{
+    return state->sideways && (state->bloopair_input.buttons & (state->pointing ? SHAKE_POINTING : SHAKE_SIDEWAYS));
+}
+
+#define POINTER_DEADZONE 120
+
+// 1/16 dots, whole screen in 0.7 s
+static s16 pointer_move(s16 position, s16 stick, s16 low, s16 high)
+{
+    s32 speed = stick < 0 ? -stick : stick;
+
+    speed = speed < POINTER_DEADZONE ? 0 : (speed * speed) >> 13;
+    // the camera sees it mirrored
+    s32 moved = position + (stick < 0 ? speed : -speed);
+    if (moved < low * 16)
+        return low * 16;
+    if (moved > high * 16)
+        return high * 16;
+    return moved;
+}
+
+// right stick = pointer, press it to go back to sideways
+static void check_pointing(wupc_bridge_state_t *state)
+{
+    const BloopairReportBuffer *in = &state->bloopair_input;
+
+    if (in->buttons & BTN(BLOOPAIR_PRO_BUTTON_STICK_R))
+        state->pointing = false;
+    else if ((u32)(in->right_stick_x + STICK_PUSHED) > 2 * STICK_PUSHED ||
+             (u32)(in->right_stick_y + STICK_PUSHED) > 2 * STICK_PUSHED)
+        state->pointing = true;
+    if (!state->pointing) {
+        state->pointer_x = IR_CENTER_X * 16;
+        state->pointer_y = IR_CENTER_Y * 16;
+    }
+}
+
+// both ends of the sensor bar
+static void write_pointer(wupc_bridge_state_t *state, u8 *ir, u8 size)
+{
+    const BloopairReportBuffer *in = &state->bloopair_input;
+
+    state->pointer_x = pointer_move(state->pointer_x, in->right_stick_x,
+                                    IR_DOT_CENTER_MIN_X, IR_DOT_CENTER_MAX_X);
+    state->pointer_y = pointer_move(state->pointer_y, in->right_stick_y,
+                                    IR_DOT_CENTER_MIN_Y, IR_DOT_CENTER_MAX_Y);
+
+    u16 y = state->pointer_y / 16 + (files_sensor_bar_on_top() ? IR_VERTICAL_OFFSET : -IR_VERTICAL_OFFSET);
+    u16 a = state->pointer_x / 16 - IR_HORIZONTAL_OFFSET;
+    u16 b = state->pointer_x / 16 + IR_HORIZONTAL_OFFSET;
+    ir[0] = a;
+    ir[1] = y;
+    ir[2] = (y >> 8) << 6 | (a >> 8) << 4;
+    ir[3] = b;
+    ir[4] = y;
+    if (size == 12) {
+        // 3 bytes a dot
+        ir[2] |= IR_DOT_SIZE;
+        ir[5] = (y >> 8) << 6 | (b >> 8) << 4 | IR_DOT_SIZE;
+    } else {
+        // 5 bytes a pair
+        ir[2] |= (y >> 8) << 2 | b >> 8;
+    }
 }
 
 static u32 rewrite_status_packet(wupc_bridge_state_t *state, hci_acldata_hdr_t *acl,
@@ -733,6 +815,8 @@ static u32 rewrite_input_packet(wupc_bridge_state_t *state, hci_acldata_hdr_t *a
         break;
     }
 
+    if (state->sideways)
+        check_pointing(state);
     memset(report_data, 0, sizeof(report_data));
     has_btn = input_report_has_btn(mode);
     acc_size = input_report_acc_size(mode);
@@ -744,13 +828,13 @@ static u32 rewrite_input_packet(wupc_bridge_state_t *state, hci_acldata_hdr_t *a
     report_size = (has_btn ? 2 : 0) + acc_size + ext_size + ir_size;
 
     if (state->sideways)
-        buttons = sideways_buttons(&state->bloopair_input);
+        buttons = remote_buttons(&state->bloopair_input, state->pointing);
 
     if (acc_size) {
         u16 ax = ACCEL_ZERO_G;
         u16 ay = ACCEL_ZERO_G;
         u16 az = ACCEL_ONE_G;
-        if (state->sideways && (state->bloopair_input.buttons & SIDEWAYS_SHAKE)) {
+        if (shaking(state)) {
             // about 3 g each way
             state->shake = !state->shake;
             ay = az = state->shake ? 0x3f0 : 0x010;
@@ -763,6 +847,8 @@ static u32 rewrite_input_packet(wupc_bridge_state_t *state, hci_acldata_hdr_t *a
 
     if (ir_size)
         memset(&report_data[ir_offset], 0xff, ir_size);
+    if (ir_size && state->pointing)
+        write_pointer(state, &report_data[ir_offset], ir_size);
 
     if (ext_size && !state->sideways) {
         memcpy(&report_data[ext_offset], state->extension_regs.controller_data, ext_size);
@@ -902,16 +988,17 @@ void wupc_bridge_set_sideways(u16 virt_handle, bool sideways, bool tell)
     if (!state)
         return;
     state->sideways = sideways;
+    state->pointing = false;
     // like plugging the extension in or out
     reset_extension(state);
     if (tell)
         send_status(state);
 }
 
-bool wupc_bridge_shaking(u16 virt_handle)
+bool wupc_bridge_moving(u16 virt_handle)
 {
     const wupc_bridge_state_t *state = find_state_by_handle(virt_handle);
-    return state && state->sideways && (state->bloopair_input.buttons & SIDEWAYS_SHAKE);
+    return state && (state->pointing || shaking(state));
 }
 
 bool wupc_bridge_send_virtual_input(u16 virt_handle)

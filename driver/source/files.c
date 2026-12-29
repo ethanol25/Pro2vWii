@@ -181,12 +181,20 @@ void files_load_pads(void)
     load_other_pads();
 }
 
+static u8 s_sensor_bar;
+
+bool files_sensor_bar_on_top(void)
+{
+    return s_sensor_bar == 1;
+}
+
 // SYSCONF is read only
 static void learn_remotes(void)
 {
     static struct conf_pads_setting conf_pads;
     bdaddr_t bdaddr;
 
+    conf_get(s_conf, "BT.BAR", &s_sensor_bar, 1);
     if (conf_get(s_conf, "BT.DINF", &conf_pads, sizeof(conf_pads)) != sizeof(conf_pads))
         return;
     p2log("dinf ");

@@ -5,6 +5,7 @@
 
 // remotes the wii knows, once at the first connection
 void files_load_pairings(void);
+bool files_sensor_bar_on_top(void);
 // keys, layouts and pads from the plugin
 void files_load_pads(void);
 bool files_button_map(const u8 *address, u32 map[BLOOPAIR_XBOX_BUTTONS]);
